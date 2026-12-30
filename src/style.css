@@ -215,6 +215,16 @@ tbody tr:last-child td {
   border-bottom: 0;
 }
 
+.totals-row > * {
+  border-top: 2px solid #cbd8d1;
+  background: #f4f7f4;
+  font-weight: 750;
+}
+
+.totals-row th {
+  color: #245b49;
+}
+
 .rates-table input {
   width: 6.5rem;
   min-height: 36px;

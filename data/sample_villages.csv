@@ -1,0 +1,7 @@
+village_id,name,food,fuel,tools,weapons,trade_goods,medicine,manpower,gold,food_rate,fuel_rate,tools_rate,weapons_rate,trade_goods_rate,medicine_rate,manpower_rate,gold_rate
+monastery,Klasztor,10,10,10,10,10,10,10,10,-1,-1,-1,-1,-1,-1,-1,-1
+greenfield,Oborniki,6,6,0,0,0,0,10,30,3,3,0,0,0,0,0,5
+ironhold,Rybnik,6,6,0,0,0,0,10,30,3,3,0,0,0,0,0,5
+pinewatch,Zakrzówek,6,6,0,0,0,0,10,30,3,3,0,0,0,0,0,5
+rivermarket,Złotolipie,6,6,0,0,0,0,10,30,3,3,0,0,0,0,0,5
+hearthrest,Stary Młyn,6,6,0,0,0,0,10,30,3,3,0,0,0,0,0,5

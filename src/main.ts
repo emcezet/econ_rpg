@@ -67,8 +67,18 @@ function renderResourceHeaders(): string {
   ).join("");
 }
 
+function sumResources(resourceValues: readonly ResourceValues[]): ResourceValues {
+  const totals = zeroResources();
+  for (const values of resourceValues) {
+    for (const resource of RESOURCE_NAMES) {
+      totals[resource] += values[resource];
+    }
+  }
+  return totals;
+}
+
 function renderRateInputs(): string {
-  return state.villages
+  const rows = state.villages
     .map(
       (village) => `
         <tr>
@@ -93,10 +103,20 @@ function renderRateInputs(): string {
         </tr>`,
     )
     .join("");
+  const totals = sumResources(state.villages.map((village) => village.rates));
+  const totalRow = `
+    <tr class="totals-row">
+      <th scope="row">All villages</th>
+      ${RESOURCE_NAMES.map(
+        (resource) =>
+          `<td data-rate-total="${resource}">${formatNumber(totals[resource], resource)}</td>`,
+      ).join("")}
+    </tr>`;
+  return rows + totalRow;
 }
 
 function renderCurrentStockpiles(): string {
-  return state.villages
+  const rows = state.villages
     .map(
       (village) => `
         <tr>
@@ -107,15 +127,22 @@ function renderCurrentStockpiles(): string {
         </tr>`,
     )
     .join("");
+  const totals = sumResources(state.villages.map((village) => village.resources));
+  return `${rows}
+    <tr class="totals-row">
+      <th scope="row">All villages</th>
+      ${RESOURCE_NAMES.map(
+        (resource) => `<td>${formatNumber(totals[resource], resource)}</td>`,
+      ).join("")}
+    </tr>`;
 }
 
 function renderHistory(): string {
   return state.history
-    .map(
-      (snapshot) =>
-        snapshot.villages
-          .map(
-            (village, index) => `
+    .map((snapshot) => {
+      const rows = snapshot.villages
+        .map(
+          (village, index) => `
               <tr${index === 0 ? ' class="tick-start"' : ""}>
                 <td>${snapshot.tick}</td>
                 <th scope="row">${escapeHtml(village.name)}</th>
@@ -124,9 +151,20 @@ function renderHistory(): string {
                     `<td>${formatNumber(village.resources[resource], resource)}</td>`,
                 ).join("")}
               </tr>`,
-          )
-          .join(""),
-    )
+        )
+        .join("");
+      const totals = sumResources(
+        snapshot.villages.map((village) => village.resources),
+      );
+      return `${rows}
+        <tr class="totals-row tick-total">
+          <td>${snapshot.tick}</td>
+          <th scope="row">All villages</th>
+          ${RESOURCE_NAMES.map(
+            (resource) => `<td>${formatNumber(totals[resource], resource)}</td>`,
+          ).join("")}
+        </tr>`;
+    })
     .join("");
 }
 
@@ -267,6 +305,48 @@ function readDraftRates(form: HTMLFormElement): Map<string, ResourceValues> {
   return rates;
 }
 
+function updateRateTotals(form: HTMLFormElement): void {
+  const totalCells = form.querySelectorAll<HTMLElement>("[data-rate-total]");
+  const showInvalidTotals = () => {
+    for (const cell of totalCells) {
+      cell.textContent = "—";
+    }
+  };
+  const expectedInputs = state.villages.length * RESOURCE_NAMES.length;
+  const inputs = form.querySelectorAll<HTMLInputElement>(
+    "input[data-village-id][data-resource]",
+  );
+  if (inputs.length !== expectedInputs) {
+    showInvalidTotals();
+    return;
+  }
+
+  const totals = zeroResources();
+  for (const input of inputs) {
+    const resource = input.dataset.resource;
+    if (!resource || !isResourceName(resource) || !input.value.trim()) {
+      showInvalidTotals();
+      return;
+    }
+    const value = Number(input.value);
+    if (
+      !Number.isFinite(value) ||
+      (resource === "manpower" && !Number.isInteger(value))
+    ) {
+      showInvalidTotals();
+      return;
+    }
+    totals[resource] += value;
+  }
+
+  for (const cell of totalCells) {
+    const resource = cell.dataset.rateTotal;
+    if (resource && isResourceName(resource)) {
+      cell.textContent = formatNumber(totals[resource], resource);
+    }
+  }
+}
+
 function downloadCsv(): void {
   const blob = new Blob([serializeSimulation(state)], {
     type: "text/csv;charset=utf-8",
@@ -295,6 +375,10 @@ function bindEvents(): void {
     }
   });
 
+  form?.addEventListener("input", () => {
+    updateRateTotals(form);
+  });
+
   form?.addEventListener("change", () => {
     try {
       const draftRates = readDraftRates(form);
@@ -308,6 +392,7 @@ function bindEvents(): void {
           return { ...village, rates };
         }),
       };
+      updateRateTotals(form);
       saveAndReport("Rate edits saved locally; stockpiles change only when you commit a tick.");
     } catch (error) {
       showStatus(errorMessage(error), "error");
