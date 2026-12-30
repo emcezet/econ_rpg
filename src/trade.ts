@@ -4,6 +4,7 @@ import {
   type ResourceValues,
   zeroResources,
 } from "./model";
+import { t } from "./i18n";
 
 export class ExchangeRates {
   readonly goldPerUnit: ResourceValues;
@@ -17,7 +18,7 @@ export class ExchangeRates {
         this.goldPerUnit[resource] <= 0
       ) {
         throw new Error(
-          `Gold value for ${resource} must be a positive finite number.`,
+          t("errorGoldValuePositive", { resource }),
         );
       }
     }
@@ -35,7 +36,7 @@ export class ExchangeRates {
     toResource: ResourceName,
   ): number {
     if (!Number.isFinite(amount) || amount < 0) {
-      throw new Error("Amount must be a non-negative finite number.");
+      throw new Error(t("errorAmountNonnegative"));
     }
     return amount * this.exchangeRate(fromResource, toResource);
   }

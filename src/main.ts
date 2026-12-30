@@ -19,9 +19,17 @@ import {
   serializeSimulation,
   serializeTradeRates,
 } from "./csv";
+import {
+  getNumberLocale,
+  resourceLabel,
+  setLocale,
+  t,
+  type Locale,
+} from "./i18n";
 import { ExchangeRates } from "./trade";
 
 const STORAGE_KEY = "village-economy-state-v1";
+const LANGUAGE_STORAGE_KEY = "village-economy-language-v1";
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) {
   throw new Error("App root element is missing.");
@@ -36,20 +44,43 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function isLocale(value: string): value is Locale {
+  return value === "en" || value === "pl";
+}
+
+let languagePreferenceError: unknown;
+
+function loadLocale(): Locale {
+  try {
+    const savedLocale = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+    if (savedLocale && isLocale(savedLocale)) {
+      return savedLocale;
+    }
+  } catch (error) {
+    languagePreferenceError = error;
+  }
+  return navigator.language.toLowerCase().startsWith("pl") ? "pl" : "en";
+}
+
+let locale = loadLocale();
+setLocale(locale);
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function restoreExchangeRates(value: unknown): ExchangeRates {
   if (!isRecord(value)) {
-    throw new Error("Saved exchange rates have an invalid structure.");
+    throw new Error(t("errorSavedRatesStructure"));
   }
 
   const goldPerUnit = zeroResources();
   for (const resource of RESOURCE_NAMES) {
     const amount = value[resource];
     if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
-      throw new Error(`Saved gold value for ${resource} must be positive and finite.`);
+      throw new Error(
+        t("errorSavedGoldValue", { resource: resourceLabel(resource) }),
+      );
     }
     goldPerUnit[resource] = amount;
   }
@@ -85,7 +116,7 @@ function loadState(): {
     return {
       state: createInitialState(defaultCsv),
       exchangeRates: defaultExchangeRates(),
-      warning: `Could not restore saved browser data: ${errorMessage(error)}. Loaded the sample instead.`,
+      warning: t("statusRestoreFailure", { error: errorMessage(error) }),
     };
   }
   return {
@@ -96,6 +127,12 @@ function loadState(): {
 }
 
 let { state, exchangeRates, warning } = loadState();
+if (languagePreferenceError !== undefined) {
+  const languageWarning = t("statusLanguageLoadFailure", {
+    error: errorMessage(languagePreferenceError),
+  });
+  warning = warning ? `${warning} ${languageWarning}` : languageWarning;
+}
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
@@ -113,12 +150,14 @@ function escapeHtml(value: string): string {
 function formatNumber(value: number, resource: ResourceName): string {
   return resource === "manpower"
     ? String(value)
-    : new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value);
+    : new Intl.NumberFormat(getNumberLocale(), {
+        maximumFractionDigits: 2,
+      }).format(value);
 }
 
 function renderResourceHeaders(): string {
   return RESOURCE_NAMES.map(
-    (resource) => `<th scope="col">${escapeHtml(resource.replace("_", " "))}</th>`,
+    (resource) => `<th scope="col">${escapeHtml(resourceLabel(resource))}</th>`,
   ).join("");
 }
 
@@ -142,7 +181,12 @@ function renderRateInputs(): string {
             (resource) => `
               <td>
                 <label class="sr-only" for="rate-${escapeHtml(village.id)}-${resource}">
-                  ${escapeHtml(village.name)} ${escapeHtml(resource.replace("_", " "))} rate
+                  ${escapeHtml(
+                    t("rateInputLabel", {
+                      village: village.name,
+                      resource: resourceLabel(resource),
+                    }),
+                  )}
                 </label>
                 <input
                   id="rate-${escapeHtml(village.id)}-${resource}"
@@ -161,7 +205,7 @@ function renderRateInputs(): string {
   const totals = sumResources(state.villages.map((village) => village.rates));
   const totalRow = `
     <tr class="totals-row">
-      <th scope="row">All villages</th>
+      <th scope="row">${t("allVillages")}</th>
       ${RESOURCE_NAMES.map(
         (resource) =>
           `<td data-rate-total="${resource}">${formatNumber(totals[resource], resource)}</td>`,
@@ -185,7 +229,7 @@ function renderCurrentStockpiles(): string {
   const totals = sumResources(state.villages.map((village) => village.resources));
   return `${rows}
     <tr class="totals-row">
-      <th scope="row">All villages</th>
+      <th scope="row">${t("allVillages")}</th>
       ${RESOURCE_NAMES.map(
         (resource) => `<td>${formatNumber(totals[resource], resource)}</td>`,
       ).join("")}
@@ -214,7 +258,7 @@ function renderHistory(): string {
       return `${rows}
         <tr class="totals-row tick-total">
           <td>${snapshot.tick}</td>
-          <th scope="row">All villages</th>
+          <th scope="row">${t("allVillages")}</th>
           ${RESOURCE_NAMES.map(
             (resource) => `<td>${formatNumber(totals[resource], resource)}</td>`,
           ).join("")}
@@ -227,10 +271,10 @@ function renderExchangeRates(): string {
   return RESOURCE_NAMES.map(
     (fromResource) => `
       <tr>
-        <th scope="row">${escapeHtml(fromResource.replace("_", " "))}</th>
+        <th scope="row">${escapeHtml(resourceLabel(fromResource))}</th>
         ${RESOURCE_NAMES.map((toResource) => {
           const rate = exchangeRates.exchangeRate(fromResource, toResource);
-          const formattedRate = new Intl.NumberFormat(undefined, {
+          const formattedRate = new Intl.NumberFormat(getNumberLocale(), {
             maximumFractionDigits: 4,
           }).format(rate);
           return `<td${fromResource === toResource ? ' class="same-resource"' : ""}>${formattedRate}</td>`;
@@ -244,7 +288,7 @@ function renderTradeValues(): string {
     (resource) => `
       <tr>
         <th scope="row">
-          <label for="trade-value-${resource}">${escapeHtml(resource.replace("_", " "))}</label>
+          <label for="trade-value-${resource}">${escapeHtml(resourceLabel(resource))}</label>
         </th>
         <td>
           <input
@@ -263,21 +307,31 @@ function renderTradeValues(): string {
 
 function render(message = warning, messageType = "info"): void {
   warning = "";
+  document.documentElement.lang = locale;
+  document.title = t("appTitle");
+  document
+    .querySelector('meta[name="description"]')
+    ?.setAttribute("content", t("metaDescription"));
   root.innerHTML = `
     <header class="page-header">
       <div>
-        <p class="eyebrow">Village simulation</p>
-        <h1>Economy tracker</h1>
-        <p class="subtitle">Adjust per-tick resource rates, then commit them to the stockpiles.</p>
+        <p class="eyebrow">${t("appEyebrow")}</p>
+        <h1>${t("appTitle")}</h1>
+        <p class="subtitle">${t("appSubtitle")}</p>
       </div>
       <div class="toolbar">
-        <label class="button secondary" for="csv-file">Load CSV</label>
+        <label class="button secondary" for="csv-file">${t("loadCsv")}</label>
         <input id="csv-file" class="file-input" type="file" accept=".csv,text/csv" />
-        <button id="export-csv" class="secondary" type="button">Export CSV</button>
-        <label class="button secondary" for="trade-csv-file">Load Trade CSV</label>
+        <button id="export-csv" class="secondary" type="button">${t("exportCsv")}</button>
+        <label class="button secondary" for="trade-csv-file">${t("loadTradeCsv")}</label>
         <input id="trade-csv-file" class="file-input" type="file" accept=".csv,text/csv" />
-        <button id="export-trade-csv" class="secondary" type="button">Export Trade CSV</button>
-        <button id="reset" class="quiet" type="button">Reset sample</button>
+        <button id="export-trade-csv" class="secondary" type="button">${t("exportTradeCsv")}</button>
+        <button id="reset" class="quiet" type="button">${t("resetSample")}</button>
+        <label for="language-select">${t("language")}</label>
+        <select id="language-select" aria-label="${t("language")}">
+          <option value="en"${locale === "en" ? " selected" : ""}>${t("languageEnglish")}</option>
+          <option value="pl"${locale === "pl" ? " selected" : ""}>${t("languagePolish")}</option>
+        </select>
       </div>
     </header>
 
@@ -286,14 +340,14 @@ function render(message = warning, messageType = "info"): void {
     <section class="panel">
       <div class="section-heading">
         <div>
-          <p class="eyebrow">Tick ${state.tick}</p>
-          <h2>Current stockpiles</h2>
+          <p class="eyebrow">${t("tick", { tick: state.tick })}</p>
+          <h2>${t("currentStockpiles")}</h2>
         </div>
-        <span class="muted">${state.villages.length} villages</span>
+        <span class="muted">${t("villageCount", { count: state.villages.length })}</span>
       </div>
       <div class="table-scroll">
         <table>
-          <thead><tr><th scope="col">Village</th>${renderResourceHeaders()}</tr></thead>
+          <thead><tr><th scope="col">${t("village")}</th>${renderResourceHeaders()}</tr></thead>
           <tbody>${renderCurrentStockpiles()}</tbody>
         </table>
       </div>
@@ -302,21 +356,21 @@ function render(message = warning, messageType = "info"): void {
     <section class="panel">
       <div class="section-heading">
         <div>
-          <p class="eyebrow">Manual update</p>
-          <h2>Rates for the next tick</h2>
+          <p class="eyebrow">${t("manualUpdate")}</p>
+          <h2>${t("nextTickRates")}</h2>
         </div>
-        <p class="muted">Positive adds stock; negative consumes it. Manpower rates are whole people.</p>
+        <p class="muted">${t("rateHelp")}</p>
       </div>
       <form id="rates-form">
         <div class="table-scroll">
           <table class="rates-table">
-            <thead><tr><th scope="col">Village</th>${renderResourceHeaders()}</tr></thead>
+            <thead><tr><th scope="col">${t("village")}</th>${renderResourceHeaders()}</tr></thead>
             <tbody>${renderRateInputs()}</tbody>
           </table>
         </div>
         <div class="form-footer">
-          <span class="muted">Rates are applied once per committed tick.</span>
-          <button type="submit">Commit tick ${state.tick + 1}</button>
+          <span class="muted">${t("rateFooter")}</span>
+          <button type="submit">${t("commitTick", { tick: state.tick + 1 })}</button>
         </div>
       </form>
     </section>
@@ -324,14 +378,14 @@ function render(message = warning, messageType = "info"): void {
     <section class="panel">
       <div class="section-heading">
         <div>
-          <p class="eyebrow">Timeline</p>
-          <h2>Resource history</h2>
+          <p class="eyebrow">${t("timeline")}</p>
+          <h2>${t("resourceHistory")}</h2>
         </div>
-        <span class="muted">${state.history.length} snapshots</span>
+        <span class="muted">${t("snapshotCount", { count: state.history.length })}</span>
       </div>
       <div class="table-scroll history-scroll">
         <table>
-          <thead><tr><th scope="col">Tick</th><th scope="col">Village</th>${renderResourceHeaders()}</tr></thead>
+          <thead><tr><th scope="col">${t("tickColumn")}</th><th scope="col">${t("village")}</th>${renderResourceHeaders()}</tr></thead>
           <tbody>${renderHistory()}</tbody>
         </table>
       </div>
@@ -340,33 +394,33 @@ function render(message = warning, messageType = "info"): void {
     <section class="panel">
       <div class="section-heading">
         <div>
-          <p class="eyebrow">Trade</p>
-          <h2>Resource conversion rates</h2>
+          <p class="eyebrow">${t("trade")}</p>
+          <h2>${t("conversionRates")}</h2>
         </div>
-        <p class="muted">Set each resource's value in gold; pairwise rates are derived from those values.</p>
+        <p class="muted">${t("tradeHelp")}</p>
       </div>
       <form id="trade-rates-form">
         <div class="table-scroll">
           <table class="trade-values-table">
-            <thead><tr><th scope="col">Resource</th><th scope="col">Gold value per unit</th></tr></thead>
+            <thead><tr><th scope="col">${t("resource")}</th><th scope="col">${t("goldValuePerUnit")}</th></tr></thead>
             <tbody>${renderTradeValues()}</tbody>
           </table>
         </div>
         <div class="form-footer">
-          <span class="muted">Values must be positive. Conversion rates update when applied.</span>
-          <button type="submit">Apply trade rates</button>
+          <span class="muted">${t("tradeFooter")}</span>
+          <button type="submit">${t("applyTradeRates")}</button>
         </div>
       </form>
-      <h3 class="matrix-heading">Pairwise conversions</h3>
-      <p class="muted matrix-description">Each cell shows units of the column resource per 1 unit of the row resource.</p>
+      <h3 class="matrix-heading">${t("pairwiseConversions")}</h3>
+      <p class="muted matrix-description">${t("matrixHelp")}</p>
       <div class="table-scroll">
         <table class="exchange-table">
           <thead>
             <tr>
-              <th scope="col">From \\ To</th>
+              <th scope="col">${t("fromTo")}</th>
               ${RESOURCE_NAMES.map(
                 (resource) =>
-                  `<th scope="col">${escapeHtml(resource.replace("_", " "))}</th>`,
+                  `<th scope="col">${escapeHtml(resourceLabel(resource))}</th>`,
               ).join("")}
             </tr>
           </thead>
@@ -375,7 +429,7 @@ function render(message = warning, messageType = "info"): void {
       </div>
     </section>
 
-    <footer>Simulation and trade rates are saved in this browser. Use the separate CSV controls to save or restore each.</footer>
+    <footer>${t("footer")}</footer>
   `;
 
   bindEvents();
@@ -405,7 +459,7 @@ function saveAndReport(successMessage: string): void {
     showStatus(successMessage, "success");
   } catch (error) {
     showStatus(
-      `Changes are active for this page but could not be saved in the browser: ${errorMessage(error)}`,
+      t("statusSaveFailure", { error: errorMessage(error) }),
       "error",
     );
   }
@@ -423,22 +477,26 @@ function readDraftRates(form: HTMLFormElement): Map<string, ResourceValues> {
     const villageId = input.dataset.villageId;
     const resourceValue = input.dataset.resource;
     if (!villageId || !resourceValue || !isResourceName(resourceValue)) {
-      throw new Error("A rate input is missing its village or resource.");
+      throw new Error(t("errorRateInputMissing"));
     }
     const villageRates = rates.get(villageId);
     if (!villageRates) {
-      throw new Error(`Rate input refers to unknown village "${villageId}".`);
+      throw new Error(t("errorRateUnknownVillage", { village: villageId }));
     }
     if (!input.value.trim()) {
-      throw new Error(`${resourceValue} rate cannot be empty.`);
+      throw new Error(
+        t("errorRateEmpty", { resource: resourceLabel(resourceValue) }),
+      );
     }
 
     const value = Number(input.value);
     if (!Number.isFinite(value)) {
-      throw new Error(`${resourceValue} rate must be a finite number.`);
+      throw new Error(
+        t("errorRateFinite", { resource: resourceLabel(resourceValue) }),
+      );
     }
     if (resourceValue === "manpower" && !Number.isInteger(value)) {
-      throw new Error("Manpower rates must be whole numbers.");
+      throw new Error(t("errorManpowerRateInteger"));
     }
     villageRates[resourceValue] = value;
   }
@@ -517,14 +575,34 @@ function downloadTradeCsv(): void {
 }
 
 function bindEvents(): void {
+  document
+    .querySelector<HTMLSelectElement>("#language-select")
+    ?.addEventListener("change", (event) => {
+      const selectedLocale = (event.currentTarget as HTMLSelectElement).value;
+      if (!isLocale(selectedLocale)) {
+        return;
+      }
+      locale = selectedLocale;
+      setLocale(locale);
+      try {
+        localStorage.setItem(LANGUAGE_STORAGE_KEY, locale);
+        render(t("statusLanguageChanged"), "success");
+      } catch (error) {
+        render(
+          t("statusLanguageSaveFailure", { error: errorMessage(error) }),
+          "error",
+        );
+      }
+    });
+
   const form = document.querySelector<HTMLFormElement>("#rates-form");
   form?.addEventListener("submit", (event) => {
     event.preventDefault();
     try {
       const draftRates = readDraftRates(form);
       state = commitTick(state, draftRates);
-      render(`Tick ${state.tick} committed and saved.`, "success");
-      saveAndReport(`Tick ${state.tick} committed.`);
+      render(t("statusTickCommitted", { tick: state.tick }), "success");
+      saveAndReport(t("statusTickCommitted", { tick: state.tick }));
     } catch (error) {
       showStatus(errorMessage(error), "error");
     }
@@ -542,13 +620,15 @@ function bindEvents(): void {
         villages: state.villages.map((village) => {
           const rates = draftRates.get(village.id);
           if (!rates) {
-            throw new Error(`Missing rates for village "${village.name}".`);
+            throw new Error(
+              t("errorMissingRates", { village: village.name }),
+            );
           }
           return { ...village, rates };
         }),
       };
       updateRateTotals(form);
-      saveAndReport("Rate edits saved locally; stockpiles change only when you commit a tick.");
+      saveAndReport(t("statusRateSaved"));
     } catch (error) {
       showStatus(errorMessage(error), "error");
     }
@@ -563,22 +643,24 @@ function bindEvents(): void {
         "input[data-trade-resource]",
       );
       if (inputs.length !== RESOURCE_NAMES.length) {
-        throw new Error("Trade value form is missing a resource.");
+        throw new Error(t("errorTradeFormMissing"));
       }
       for (const input of inputs) {
         const resource = input.dataset.tradeResource;
         if (!resource || !isResourceName(resource) || !input.value.trim()) {
-          throw new Error("Every resource needs a valid gold value.");
+          throw new Error(t("errorTradeValueMissing"));
         }
         const amount = Number(input.value);
         if (!Number.isFinite(amount) || amount <= 0) {
-          throw new Error(`Gold value for ${resource} must be positive and finite.`);
+          throw new Error(
+            t("errorTradeValuePositive", { resource: resourceLabel(resource) }),
+          );
         }
         goldPerUnit[resource] = amount;
       }
       exchangeRates = new ExchangeRates(goldPerUnit);
-      render("Trade rates updated.", "success");
-      saveAndReport("Trade rates updated.");
+      render(t("statusTradeUpdated"), "success");
+      saveAndReport(t("statusTradeUpdated"));
     } catch (error) {
       showStatus(errorMessage(error), "error");
     }
@@ -594,10 +676,17 @@ function bindEvents(): void {
       }
       try {
         state = createInitialState(await file.text());
-        render(`Loaded ${state.villages.length} villages from ${file.name}.`, "success");
-        saveAndReport(`Loaded ${state.villages.length} villages from ${file.name}.`);
+        const message = t("statusVillagesLoaded", {
+          count: state.villages.length,
+          file: file.name,
+        });
+        render(message, "success");
+        saveAndReport(message);
       } catch (error) {
-        showStatus(`Could not load CSV: ${errorMessage(error)}`, "error");
+        showStatus(
+          t("statusVillageLoadFailure", { error: errorMessage(error) }),
+          "error",
+        );
       } finally {
         input.value = "";
       }
@@ -614,10 +703,14 @@ function bindEvents(): void {
       }
       try {
         exchangeRates = parseTradeRatesCsv(await file.text());
-        render(`Loaded trade rates from ${file.name}.`, "success");
-        saveAndReport(`Loaded trade rates from ${file.name}.`);
+        const message = t("statusTradeCsvLoaded", { file: file.name });
+        render(message, "success");
+        saveAndReport(message);
       } catch (error) {
-        showStatus(`Could not load trade CSV: ${errorMessage(error)}`, "error");
+        showStatus(
+          t("statusTradeLoadFailure", { error: errorMessage(error) }),
+          "error",
+        );
       } finally {
         input.value = "";
       }
@@ -625,25 +718,25 @@ function bindEvents(): void {
 
   document.querySelector<HTMLButtonElement>("#export-csv")?.addEventListener("click", () => {
     downloadCsv();
-    showStatus(`Tick ${state.tick} exported as CSV.`, "success");
+    showStatus(t("statusVillageCsvExported", { tick: state.tick }), "success");
   });
 
   document
     .querySelector<HTMLButtonElement>("#export-trade-csv")
     ?.addEventListener("click", () => {
       downloadTradeCsv();
-      showStatus("Trade rates exported as trade.csv.", "success");
+      showStatus(t("statusTradeCsvExported"), "success");
     });
 
   document.querySelector<HTMLButtonElement>("#reset")?.addEventListener("click", () => {
-    if (!window.confirm("Reset the simulation to the sample villages? Current browser data will be replaced.")) {
+    if (!window.confirm(t("resetConfirmation"))) {
       return;
     }
     try {
       state = createInitialState(defaultCsv);
       exchangeRates = defaultExchangeRates();
-      render("Reset to the sample villages.", "success");
-      saveAndReport("Reset to the sample villages.");
+      render(t("statusReset"), "success");
+      saveAndReport(t("statusReset"));
     } catch (error) {
       showStatus(errorMessage(error), "error");
     }

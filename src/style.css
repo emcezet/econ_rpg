@@ -62,7 +62,8 @@ button.quiet:hover {
 
 button:focus-visible,
 .button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+select:focus-visible {
   outline: 3px solid #e2a93b;
   outline-offset: 2px;
 }
@@ -126,6 +127,16 @@ footer {
 .toolbar {
   justify-content: flex-end;
   flex-wrap: wrap;
+}
+
+.toolbar select {
+  min-height: 40px;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid #cbd8d1;
+  border-radius: 8px;
+  background: #fff;
+  color: #245b49;
+  font: inherit;
 }
 
 .file-input {

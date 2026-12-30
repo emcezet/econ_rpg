@@ -1,3 +1,5 @@
+import { t } from "./i18n";
+
 export const RESOURCE_NAMES = [
   "food",
   "fuel",
@@ -92,17 +94,24 @@ export function commitTick(
   const villages = state.villages.map((village) => {
     const rates = draftRates.get(village.id);
     if (!rates) {
-      throw new Error(`Missing rates for village "${village.name}".`);
+      throw new Error(t("errorMissingRates", { village: village.name }));
     }
 
     const resources = copyResourceValues(village.resources);
     for (const resource of RESOURCE_NAMES) {
       const rate = rates[resource];
       if (!Number.isFinite(rate)) {
-        throw new Error(`Rate for ${resource} in ${village.name} must be finite.`);
+        throw new Error(
+          t("errorVillageRateFinite", {
+            resource,
+            village: village.name,
+          }),
+        );
       }
       if (resource === "manpower" && !Number.isInteger(rate)) {
-        throw new Error(`Manpower rate for ${village.name} must be an integer.`);
+        throw new Error(
+          t("errorVillageManpowerInteger", { village: village.name }),
+        );
       }
       resources[resource] += rate;
     }
@@ -128,17 +137,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function restoreResources(value: unknown, label: string): ResourceValues {
   if (!isRecord(value)) {
-    throw new Error(`${label} must be an object.`);
+    throw new Error(t("errorObjectExpected", { label }));
   }
 
   const resources = zeroResources();
   for (const resource of RESOURCE_NAMES) {
     const amount = value[resource];
     if (typeof amount !== "number" || !Number.isFinite(amount)) {
-      throw new Error(`${label}.${resource} must be a finite number.`);
+      throw new Error(t("errorAmountFinite", { label, resource }));
     }
     if (resource === "manpower" && !Number.isInteger(amount)) {
-      throw new Error(`${label}.manpower must be an integer.`);
+      throw new Error(t("errorAmountInteger", { label }));
     }
     resources[resource] = amount;
   }
@@ -147,45 +156,56 @@ function restoreResources(value: unknown, label: string): ResourceValues {
 
 function restoreTick(value: unknown, label: string): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    throw new Error(`${label} must be a non-negative integer.`);
+    throw new Error(t("errorTickNonnegative", { label }));
   }
   return value;
 }
 
 export function restoreSimulation(value: unknown): SimulationState {
   if (!isRecord(value) || !Array.isArray(value.villages) || !Array.isArray(value.history)) {
-    throw new Error("Saved simulation data has an invalid structure.");
+    throw new Error(t("errorSavedSimulationStructure"));
   }
 
-  const tick = restoreTick(value.tick, "Saved tick");
+  const tick = restoreTick(value.tick, t("savedTickLabel"));
   const villages: Village[] = value.villages.map((entry, index) => {
     if (!isRecord(entry) || typeof entry.id !== "string" || typeof entry.name !== "string") {
-      throw new Error(`Saved village ${index + 1} has invalid identity fields.`);
+      throw new Error(
+        t("errorVillageIdentity", { index: index + 1 }),
+      );
     }
     if (!entry.id.trim() || !entry.name.trim()) {
-      throw new Error(`Saved village ${index + 1} has an empty ID or name.`);
+      throw new Error(t("errorVillageEmpty", { index: index + 1 }));
     }
     return {
       id: entry.id,
       name: entry.name,
-      resources: restoreResources(entry.resources, `Village ${entry.name} resources`),
-      rates: restoreResources(entry.rates, `Village ${entry.name} rates`),
+      resources: restoreResources(
+        entry.resources,
+        t("villageResourcesLabel", { village: entry.name }),
+      ),
+      rates: restoreResources(
+        entry.rates,
+        t("villageRatesLabel", { village: entry.name }),
+      ),
     };
   });
 
   const ids = new Set<string>();
   for (const village of villages) {
     if (ids.has(village.id)) {
-      throw new Error(`Saved data contains duplicate village ID "${village.id}".`);
+      throw new Error(t("errorDuplicateVillage", { village: village.id }));
     }
     ids.add(village.id);
   }
 
   const history: TickSnapshot[] = value.history.map((entry, index) => {
     if (!isRecord(entry) || !Array.isArray(entry.villages)) {
-      throw new Error(`Saved history entry ${index + 1} is invalid.`);
+      throw new Error(t("errorHistoryEntry", { index: index + 1 }));
     }
-    const snapshotTick = restoreTick(entry.tick, `History entry ${index + 1} tick`);
+    const snapshotTick = restoreTick(
+      entry.tick,
+      t("errorHistoryTick", { index: index + 1 }),
+    );
     const snapshotVillages: VillageSnapshot[] = entry.villages.map(
       (snapshotVillage, villageIndex) => {
         if (
@@ -194,7 +214,10 @@ export function restoreSimulation(value: unknown): SimulationState {
           typeof snapshotVillage.name !== "string"
         ) {
           throw new Error(
-            `History entry ${index + 1}, village ${villageIndex + 1} is invalid.`,
+            t("errorHistoryVillage", {
+              index: index + 1,
+              villageIndex: villageIndex + 1,
+            }),
           );
         }
         return {
@@ -202,7 +225,10 @@ export function restoreSimulation(value: unknown): SimulationState {
           name: snapshotVillage.name,
           resources: restoreResources(
             snapshotVillage.resources,
-            `History entry ${index + 1}, village ${snapshotVillage.name} resources`,
+            t("historyResourcesLabel", {
+              index: index + 1,
+              village: snapshotVillage.name,
+            }),
           ),
         };
       },
@@ -211,7 +237,7 @@ export function restoreSimulation(value: unknown): SimulationState {
   });
 
   if (history.length === 0 || history[history.length - 1].tick !== tick) {
-    throw new Error("Saved history does not end at the current tick.");
+    throw new Error(t("errorHistoryNotCurrent"));
   }
 
   return { tick, villages, history };

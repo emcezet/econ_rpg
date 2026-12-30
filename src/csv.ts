@@ -9,6 +9,7 @@ import {
 } from "./model";
 import type { SimulationState } from "./model";
 import { ExchangeRates } from "./trade";
+import { t } from "./i18n";
 
 export interface ImportedSimulation {
   tick: number;
@@ -43,7 +44,7 @@ function parseRows(text: string): string[][] {
 
     if (character === '"') {
       if (field.length > 0) {
-        throw new Error("CSV has a quote inside an unquoted field.");
+        throw new Error(t("errorCsvQuoteInField"));
       }
       quoted = true;
     } else if (character === ",") {
@@ -65,7 +66,7 @@ function parseRows(text: string): string[][] {
   }
 
   if (quoted) {
-    throw new Error("CSV contains an unterminated quoted field.");
+    throw new Error(t("errorCsvUnterminatedQuote"));
   }
   if (field.length > 0 || row.length > 0) {
     row.push(field);
@@ -83,15 +84,15 @@ function parseNumber(
 ): number {
   const trimmed = value.trim();
   if (!trimmed) {
-    throw new Error(`CSV row ${rowNumber}: "${field}" cannot be empty.`);
+    throw new Error(t("errorCsvFieldEmpty", { row: rowNumber, field }));
   }
 
   const number = Number(trimmed);
   if (!Number.isFinite(number)) {
-    throw new Error(`CSV row ${rowNumber}: "${field}" must be finite.`);
+    throw new Error(t("errorCsvFieldFinite", { row: rowNumber, field }));
   }
   if ((field === "manpower" || field === "manpower_rate") && !Number.isInteger(number)) {
-    throw new Error(`CSV row ${rowNumber}: "${field}" must be an integer.`);
+    throw new Error(t("errorCsvFieldInteger", { row: rowNumber, field }));
   }
   return number;
 }
@@ -99,12 +100,12 @@ function parseNumber(
 export function parseVillageCsv(text: string): ImportedSimulation {
   const rows = parseRows(text.replace(/^\uFEFF/, ""));
   if (rows.length < 2) {
-    throw new Error("CSV must contain a header and at least one village.");
+    throw new Error(t("errorCsvVillageRequired"));
   }
 
   const headers = rows[0].map((header) => header.trim());
   if (new Set(headers).size !== headers.length) {
-    throw new Error("CSV header contains duplicate columns.");
+    throw new Error(t("errorCsvDuplicateHeader"));
   }
   const requiredHeaders = [
     "village_id",
@@ -114,12 +115,14 @@ export function parseVillageCsv(text: string): ImportedSimulation {
   ];
   const missingHeaders = requiredHeaders.filter((header) => !headers.includes(header));
   if (missingHeaders.length > 0) {
-    throw new Error(`CSV is missing columns: ${missingHeaders.join(", ")}.`);
+    throw new Error(t("errorCsvMissingHeaders", { headers: missingHeaders.join(", ") }));
   }
   const allowedHeaders = new Set([...requiredHeaders, "tick"]);
   const unexpectedHeaders = headers.filter((header) => !allowedHeaders.has(header));
   if (unexpectedHeaders.length > 0) {
-    throw new Error(`CSV contains unsupported columns: ${unexpectedHeaders.join(", ")}.`);
+    throw new Error(
+      t("errorCsvUnsupportedHeaders", { headers: unexpectedHeaders.join(", ") }),
+    );
   }
 
   const indexes = new Map(headers.map((header, index) => [header, index]));
@@ -131,16 +134,22 @@ export function parseVillageCsv(text: string): ImportedSimulation {
   for (const [rowIndex, row] of rows.slice(1).entries()) {
     const rowNumber = rowIndex + 2;
     if (row.length !== headers.length) {
-      throw new Error(`CSV row ${rowNumber} has ${row.length} values; expected ${headers.length}.`);
+      throw new Error(
+        t("errorCsvRowLength", {
+          row: rowNumber,
+          actual: row.length,
+          expected: headers.length,
+        }),
+      );
     }
 
     const id = row[indexes.get("village_id")!].trim();
     const name = row[indexes.get("name")!].trim();
     if (!id || !name) {
-      throw new Error(`CSV row ${rowNumber}: village ID and name are required.`);
+      throw new Error(t("errorCsvIdentityRequired", { row: rowNumber }));
     }
     if (ids.has(id)) {
-      throw new Error(`CSV row ${rowNumber}: duplicate village ID "${id}".`);
+      throw new Error(t("errorCsvDuplicateId", { row: rowNumber, village: id }));
     }
     ids.add(id);
 
@@ -163,12 +172,12 @@ export function parseVillageCsv(text: string): ImportedSimulation {
     if (tickIndex !== undefined) {
       const rowTick = parseNumber(row[tickIndex], "tick", rowNumber);
       if (!Number.isSafeInteger(rowTick) || rowTick < 0) {
-        throw new Error(`CSV row ${rowNumber}: tick must be a non-negative integer.`);
+        throw new Error(t("errorCsvTickInvalid", { row: rowNumber }));
       }
       if (rowIndex === 0) {
         tick = rowTick;
       } else if (rowTick !== tick) {
-        throw new Error("All CSV rows must have the same tick.");
+        throw new Error(t("errorCsvTicksMismatch"));
       }
     }
   }
@@ -204,7 +213,7 @@ export function serializeSimulation(state: SimulationState): string {
 export function parseTradeRatesCsv(text: string): ExchangeRates {
   const rows = parseRows(text.replace(/^\uFEFF/, ""));
   if (rows.length < 2) {
-    throw new Error("Trade CSV must contain a header and at least one resource.");
+    throw new Error(t("errorTradeCsvRequired"));
   }
 
   const headers = rows[0].map((header) => header.trim());
@@ -213,9 +222,7 @@ export function parseTradeRatesCsv(text: string): ExchangeRates {
     headers[0] !== "resource" ||
     headers[1] !== "gold_value_per_unit"
   ) {
-    throw new Error(
-      'Trade CSV header must contain "resource" and "gold_value_per_unit".',
-    );
+    throw new Error(t("errorTradeCsvHeader"));
   }
 
   const goldPerUnit = zeroResources();
@@ -224,19 +231,29 @@ export function parseTradeRatesCsv(text: string): ExchangeRates {
     const rowNumber = rowIndex + 2;
     if (row.length !== headers.length) {
       throw new Error(
-        `Trade CSV row ${rowNumber} has ${row.length} values; expected ${headers.length}.`,
+        t("errorTradeCsvRowLength", {
+          row: rowNumber,
+          actual: row.length,
+          expected: headers.length,
+        }),
       );
     }
 
     const resourceValue = row[0].trim();
     if (!isResourceName(resourceValue)) {
       throw new Error(
-        `Trade CSV row ${rowNumber}: "${resourceValue}" is not a supported resource.`,
+        t("errorTradeCsvResource", {
+          row: rowNumber,
+          resource: resourceValue,
+        }),
       );
     }
     if (seen.has(resourceValue)) {
       throw new Error(
-        `Trade CSV row ${rowNumber}: duplicate resource "${resourceValue}".`,
+        t("errorTradeCsvDuplicate", {
+          row: rowNumber,
+          resource: resourceValue,
+        }),
       );
     }
     seen.add(resourceValue);
@@ -248,7 +265,10 @@ export function parseTradeRatesCsv(text: string): ExchangeRates {
     );
     if (goldValue <= 0) {
       throw new Error(
-        `Trade CSV row ${rowNumber}: gold value per unit for ${resourceValue} must be positive.`,
+        t("errorTradeCsvPositive", {
+          row: rowNumber,
+          resource: resourceValue,
+        }),
       );
     }
     goldPerUnit[resourceValue] = goldValue;
@@ -258,9 +278,7 @@ export function parseTradeRatesCsv(text: string): ExchangeRates {
     (resource) => !seen.has(resource),
   );
   if (missingResources.length > 0) {
-    throw new Error(
-      `Trade CSV is missing resources: ${missingResources.join(", ")}.`,
-    );
+    throw new Error(t("errorTradeCsvMissing", { resources: missingResources.join(", ") }));
   }
   return new ExchangeRates(goldPerUnit);
 }
