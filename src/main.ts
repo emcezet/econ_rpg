@@ -1,0 +1,356 @@
+import defaultCsv from "../data/initial_villages.csv?raw";
+import "./style.css";
+import {
+  RESOURCE_NAMES,
+  commitTick,
+  createSimulation,
+  isResourceName,
+  restoreSimulation,
+  type ResourceName,
+  type ResourceValues,
+  type SimulationState,
+  type Village,
+  zeroResources,
+} from "./model";
+import { createInitialState, parseVillageCsv, serializeSimulation } from "./csv";
+
+const STORAGE_KEY = "village-economy-state-v1";
+const app = document.querySelector<HTMLDivElement>("#app");
+if (!app) {
+  throw new Error("App root element is missing.");
+}
+const root: HTMLDivElement = app;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function loadState(): { state: SimulationState; warning: string } {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved !== null) {
+      return { state: restoreSimulation(JSON.parse(saved)), warning: "" };
+    }
+  } catch (error) {
+    return {
+      state: createInitialState(defaultCsv),
+      warning: `Could not restore saved browser data: ${errorMessage(error)}. Loaded the sample instead.`,
+    };
+  }
+  return { state: createInitialState(defaultCsv), warning: "" };
+}
+
+let { state, warning } = loadState();
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    };
+    return entities[character];
+  });
+}
+
+function formatNumber(value: number, resource: ResourceName): string {
+  return resource === "manpower"
+    ? String(value)
+    : new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value);
+}
+
+function renderResourceHeaders(): string {
+  return RESOURCE_NAMES.map(
+    (resource) => `<th scope="col">${escapeHtml(resource.replace("_", " "))}</th>`,
+  ).join("");
+}
+
+function renderRateInputs(): string {
+  return state.villages
+    .map(
+      (village) => `
+        <tr>
+          <th scope="row">${escapeHtml(village.name)}</th>
+          ${RESOURCE_NAMES.map(
+            (resource) => `
+              <td>
+                <label class="sr-only" for="rate-${escapeHtml(village.id)}-${resource}">
+                  ${escapeHtml(village.name)} ${escapeHtml(resource.replace("_", " "))} rate
+                </label>
+                <input
+                  id="rate-${escapeHtml(village.id)}-${resource}"
+                  data-village-id="${escapeHtml(village.id)}"
+                  data-resource="${resource}"
+                  type="number"
+                  step="${resource === "manpower" ? "1" : "any"}"
+                  value="${village.rates[resource]}"
+                  required
+                />
+              </td>`,
+          ).join("")}
+        </tr>`,
+    )
+    .join("");
+}
+
+function renderCurrentStockpiles(): string {
+  return state.villages
+    .map(
+      (village) => `
+        <tr>
+          <th scope="row">${escapeHtml(village.name)}</th>
+          ${RESOURCE_NAMES.map(
+            (resource) => `<td>${formatNumber(village.resources[resource], resource)}</td>`,
+          ).join("")}
+        </tr>`,
+    )
+    .join("");
+}
+
+function renderHistory(): string {
+  return state.history
+    .map(
+      (snapshot) =>
+        snapshot.villages
+          .map(
+            (village, index) => `
+              <tr${index === 0 ? ' class="tick-start"' : ""}>
+                <td>${snapshot.tick}</td>
+                <th scope="row">${escapeHtml(village.name)}</th>
+                ${RESOURCE_NAMES.map(
+                  (resource) =>
+                    `<td>${formatNumber(village.resources[resource], resource)}</td>`,
+                ).join("")}
+              </tr>`,
+          )
+          .join(""),
+    )
+    .join("");
+}
+
+function render(message = warning, messageType = "info"): void {
+  warning = "";
+  root.innerHTML = `
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">Village simulation</p>
+        <h1>Economy tracker</h1>
+        <p class="subtitle">Adjust per-tick resource rates, then commit them to the stockpiles.</p>
+      </div>
+      <div class="toolbar">
+        <label class="button secondary" for="csv-file">Load CSV</label>
+        <input id="csv-file" class="file-input" type="file" accept=".csv,text/csv" />
+        <button id="export-csv" class="secondary" type="button">Export CSV</button>
+        <button id="reset" class="quiet" type="button">Reset sample</button>
+      </div>
+    </header>
+
+    <p id="status" class="status ${messageType}" role="status" aria-live="polite">${escapeHtml(message)}</p>
+
+    <section class="panel">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Tick ${state.tick}</p>
+          <h2>Current stockpiles</h2>
+        </div>
+        <span class="muted">${state.villages.length} villages</span>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th scope="col">Village</th>${renderResourceHeaders()}</tr></thead>
+          <tbody>${renderCurrentStockpiles()}</tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Manual update</p>
+          <h2>Rates for the next tick</h2>
+        </div>
+        <p class="muted">Positive adds stock; negative consumes it. Manpower rates are whole people.</p>
+      </div>
+      <form id="rates-form">
+        <div class="table-scroll">
+          <table class="rates-table">
+            <thead><tr><th scope="col">Village</th>${renderResourceHeaders()}</tr></thead>
+            <tbody>${renderRateInputs()}</tbody>
+          </table>
+        </div>
+        <div class="form-footer">
+          <span class="muted">Rates are applied once per committed tick.</span>
+          <button type="submit">Commit tick ${state.tick + 1}</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Timeline</p>
+          <h2>Resource history</h2>
+        </div>
+        <span class="muted">${state.history.length} snapshots</span>
+      </div>
+      <div class="table-scroll history-scroll">
+        <table>
+          <thead><tr><th scope="col">Tick</th><th scope="col">Village</th>${renderResourceHeaders()}</tr></thead>
+          <tbody>${renderHistory()}</tbody>
+        </table>
+      </div>
+    </section>
+    <footer>Simulation data is saved in this browser. Export CSV to keep a portable copy.</footer>
+  `;
+
+  bindEvents();
+}
+
+function showStatus(message: string, type = "info"): void {
+  const status = document.querySelector<HTMLParagraphElement>("#status");
+  if (status) {
+    status.textContent = message;
+    status.className = `status ${type}`;
+  }
+}
+
+function saveState(): void {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+function saveAndReport(successMessage: string): void {
+  try {
+    saveState();
+    showStatus(successMessage, "success");
+  } catch (error) {
+    showStatus(
+      `Changes are active for this page but could not be saved in the browser: ${errorMessage(error)}`,
+      "error",
+    );
+  }
+}
+
+function readDraftRates(form: HTMLFormElement): Map<string, ResourceValues> {
+  const rates = new Map<string, ResourceValues>();
+  for (const village of state.villages) {
+    rates.set(village.id, zeroResources());
+  }
+
+  for (const input of form.querySelectorAll<HTMLInputElement>(
+    "input[data-village-id][data-resource]",
+  )) {
+    const villageId = input.dataset.villageId;
+    const resourceValue = input.dataset.resource;
+    if (!villageId || !resourceValue || !isResourceName(resourceValue)) {
+      throw new Error("A rate input is missing its village or resource.");
+    }
+    const villageRates = rates.get(villageId);
+    if (!villageRates) {
+      throw new Error(`Rate input refers to unknown village "${villageId}".`);
+    }
+    if (!input.value.trim()) {
+      throw new Error(`${resourceValue} rate cannot be empty.`);
+    }
+
+    const value = Number(input.value);
+    if (!Number.isFinite(value)) {
+      throw new Error(`${resourceValue} rate must be a finite number.`);
+    }
+    if (resourceValue === "manpower" && !Number.isInteger(value)) {
+      throw new Error("Manpower rates must be whole numbers.");
+    }
+    villageRates[resourceValue] = value;
+  }
+
+  return rates;
+}
+
+function downloadCsv(): void {
+  const blob = new Blob([serializeSimulation(state)], {
+    type: "text/csv;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `village-economy-tick-${state.tick}.csv`;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function bindEvents(): void {
+  const form = document.querySelector<HTMLFormElement>("#rates-form");
+  form?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    try {
+      const draftRates = readDraftRates(form);
+      state = commitTick(state, draftRates);
+      render(`Tick ${state.tick} committed and saved.`, "success");
+      saveAndReport(`Tick ${state.tick} committed.`);
+    } catch (error) {
+      showStatus(errorMessage(error), "error");
+    }
+  });
+
+  form?.addEventListener("change", () => {
+    try {
+      const draftRates = readDraftRates(form);
+      state = {
+        ...state,
+        villages: state.villages.map((village) => {
+          const rates = draftRates.get(village.id);
+          if (!rates) {
+            throw new Error(`Missing rates for village "${village.name}".`);
+          }
+          return { ...village, rates };
+        }),
+      };
+      saveAndReport("Rate edits saved locally; stockpiles change only when you commit a tick.");
+    } catch (error) {
+      showStatus(errorMessage(error), "error");
+    }
+  });
+
+  document.querySelector<HTMLInputElement>("#csv-file")?.addEventListener(
+    "change",
+    async (event) => {
+      const input = event.currentTarget as HTMLInputElement;
+      const file = input.files?.[0];
+      if (!file) {
+        return;
+      }
+      try {
+        state = createInitialState(await file.text());
+        render(`Loaded ${state.villages.length} villages from ${file.name}.`, "success");
+        saveAndReport(`Loaded ${state.villages.length} villages from ${file.name}.`);
+      } catch (error) {
+        showStatus(`Could not load CSV: ${errorMessage(error)}`, "error");
+      } finally {
+        input.value = "";
+      }
+    },
+  );
+
+  document.querySelector<HTMLButtonElement>("#export-csv")?.addEventListener("click", () => {
+    downloadCsv();
+    showStatus(`Tick ${state.tick} exported as CSV.`, "success");
+  });
+
+  document.querySelector<HTMLButtonElement>("#reset")?.addEventListener("click", () => {
+    if (!window.confirm("Reset the simulation to the sample villages? Current browser data will be replaced.")) {
+      return;
+    }
+    try {
+      state = createInitialState(defaultCsv);
+      render("Reset to the sample villages.", "success");
+      saveAndReport("Reset to the sample villages.");
+    } catch (error) {
+      showStatus(errorMessage(error), "error");
+    }
+  });
+}
+
+render();
