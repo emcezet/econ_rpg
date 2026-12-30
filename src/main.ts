@@ -1,4 +1,5 @@
 import defaultCsv from "../data/initial_villages.csv?raw";
+import defaultTradeCsv from "../data/trade.csv?raw";
 import "./style.css";
 import {
   RESOURCE_NAMES,
@@ -12,7 +13,12 @@ import {
   type Village,
   zeroResources,
 } from "./model";
-import { createInitialState, parseVillageCsv, serializeSimulation } from "./csv";
+import {
+  createInitialState,
+  parseTradeRatesCsv,
+  serializeSimulation,
+  serializeTradeRates,
+} from "./csv";
 import { ExchangeRates } from "./trade";
 
 const STORAGE_KEY = "village-economy-state-v1";
@@ -21,6 +27,10 @@ if (!app) {
   throw new Error("App root element is missing.");
 }
 const root: HTMLDivElement = app;
+
+function defaultExchangeRates(): ExchangeRates {
+  return parseTradeRatesCsv(defaultTradeCsv);
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -60,27 +70,27 @@ function loadState(): {
           state: restoreSimulation(parsed.simulation),
           exchangeRates:
             parsed.exchangeRates === undefined
-              ? new ExchangeRates()
+              ? defaultExchangeRates()
               : restoreExchangeRates(parsed.exchangeRates),
           warning: "",
         };
       }
       return {
         state: restoreSimulation(parsed),
-        exchangeRates: new ExchangeRates(),
+        exchangeRates: defaultExchangeRates(),
         warning: "",
       };
     }
   } catch (error) {
     return {
       state: createInitialState(defaultCsv),
-      exchangeRates: new ExchangeRates(),
+      exchangeRates: defaultExchangeRates(),
       warning: `Could not restore saved browser data: ${errorMessage(error)}. Loaded the sample instead.`,
     };
   }
   return {
     state: createInitialState(defaultCsv),
-    exchangeRates: new ExchangeRates(),
+    exchangeRates: defaultExchangeRates(),
     warning: "",
   };
 }
@@ -264,6 +274,9 @@ function render(message = warning, messageType = "info"): void {
         <label class="button secondary" for="csv-file">Load CSV</label>
         <input id="csv-file" class="file-input" type="file" accept=".csv,text/csv" />
         <button id="export-csv" class="secondary" type="button">Export CSV</button>
+        <label class="button secondary" for="trade-csv-file">Load Trade CSV</label>
+        <input id="trade-csv-file" class="file-input" type="file" accept=".csv,text/csv" />
+        <button id="export-trade-csv" class="secondary" type="button">Export Trade CSV</button>
         <button id="reset" class="quiet" type="button">Reset sample</button>
       </div>
     </header>
@@ -362,7 +375,7 @@ function render(message = warning, messageType = "info"): void {
       </div>
     </section>
 
-    <footer>Simulation data is saved in this browser. Export CSV to keep a portable copy.</footer>
+    <footer>Simulation and trade rates are saved in this browser. Use the separate CSV controls to save or restore each.</footer>
   `;
 
   bindEvents();
@@ -489,6 +502,20 @@ function downloadCsv(): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function downloadTradeCsv(): void {
+  const blob = new Blob([serializeTradeRates(exchangeRates)], {
+    type: "text/csv;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = "trade.csv";
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function bindEvents(): void {
   const form = document.querySelector<HTMLFormElement>("#rates-form");
   form?.addEventListener("submit", (event) => {
@@ -577,10 +604,36 @@ function bindEvents(): void {
     },
   );
 
+  document
+    .querySelector<HTMLInputElement>("#trade-csv-file")
+    ?.addEventListener("change", async (event) => {
+      const input = event.currentTarget as HTMLInputElement;
+      const file = input.files?.[0];
+      if (!file) {
+        return;
+      }
+      try {
+        exchangeRates = parseTradeRatesCsv(await file.text());
+        render(`Loaded trade rates from ${file.name}.`, "success");
+        saveAndReport(`Loaded trade rates from ${file.name}.`);
+      } catch (error) {
+        showStatus(`Could not load trade CSV: ${errorMessage(error)}`, "error");
+      } finally {
+        input.value = "";
+      }
+    });
+
   document.querySelector<HTMLButtonElement>("#export-csv")?.addEventListener("click", () => {
     downloadCsv();
     showStatus(`Tick ${state.tick} exported as CSV.`, "success");
   });
+
+  document
+    .querySelector<HTMLButtonElement>("#export-trade-csv")
+    ?.addEventListener("click", () => {
+      downloadTradeCsv();
+      showStatus("Trade rates exported as trade.csv.", "success");
+    });
 
   document.querySelector<HTMLButtonElement>("#reset")?.addEventListener("click", () => {
     if (!window.confirm("Reset the simulation to the sample villages? Current browser data will be replaced.")) {
@@ -588,7 +641,7 @@ function bindEvents(): void {
     }
     try {
       state = createInitialState(defaultCsv);
-      exchangeRates = new ExchangeRates();
+      exchangeRates = defaultExchangeRates();
       render("Reset to the sample villages.", "success");
       saveAndReport("Reset to the sample villages.");
     } catch (error) {

@@ -1,5 +1,6 @@
 import {
   RESOURCE_NAMES,
+  isResourceName,
   type ResourceName,
   type ResourceValues,
   type Village,
@@ -7,6 +8,7 @@ import {
   zeroResources,
 } from "./model";
 import type { SimulationState } from "./model";
+import { ExchangeRates } from "./trade";
 
 export interface ImportedSimulation {
   tick: number;
@@ -195,6 +197,83 @@ export function serializeSimulation(state: SimulationState): string {
     ...RESOURCE_NAMES.map((resource: ResourceName) => village.rates[resource]),
   ]);
   return [headers, ...rows]
+    .map((row) => row.map(escapeCsv).join(","))
+    .join("\r\n") + "\r\n";
+}
+
+export function parseTradeRatesCsv(text: string): ExchangeRates {
+  const rows = parseRows(text.replace(/^\uFEFF/, ""));
+  if (rows.length < 2) {
+    throw new Error("Trade CSV must contain a header and at least one resource.");
+  }
+
+  const headers = rows[0].map((header) => header.trim());
+  if (
+    headers.length !== 2 ||
+    headers[0] !== "resource" ||
+    headers[1] !== "gold_value_per_unit"
+  ) {
+    throw new Error(
+      'Trade CSV header must contain "resource" and "gold_value_per_unit".',
+    );
+  }
+
+  const goldPerUnit = zeroResources();
+  const seen = new Set<ResourceName>();
+  for (const [rowIndex, row] of rows.slice(1).entries()) {
+    const rowNumber = rowIndex + 2;
+    if (row.length !== headers.length) {
+      throw new Error(
+        `Trade CSV row ${rowNumber} has ${row.length} values; expected ${headers.length}.`,
+      );
+    }
+
+    const resourceValue = row[0].trim();
+    if (!isResourceName(resourceValue)) {
+      throw new Error(
+        `Trade CSV row ${rowNumber}: "${resourceValue}" is not a supported resource.`,
+      );
+    }
+    if (seen.has(resourceValue)) {
+      throw new Error(
+        `Trade CSV row ${rowNumber}: duplicate resource "${resourceValue}".`,
+      );
+    }
+    seen.add(resourceValue);
+
+    const goldValue = parseNumber(
+      row[1],
+      `gold value per unit for ${resourceValue}`,
+      rowNumber,
+    );
+    if (goldValue <= 0) {
+      throw new Error(
+        `Trade CSV row ${rowNumber}: gold value per unit for ${resourceValue} must be positive.`,
+      );
+    }
+    goldPerUnit[resourceValue] = goldValue;
+  }
+
+  const missingResources = RESOURCE_NAMES.filter(
+    (resource) => !seen.has(resource),
+  );
+  if (missingResources.length > 0) {
+    throw new Error(
+      `Trade CSV is missing resources: ${missingResources.join(", ")}.`,
+    );
+  }
+  return new ExchangeRates(goldPerUnit);
+}
+
+export function serializeTradeRates(exchangeRates: ExchangeRates): string {
+  const rows = [
+    ["resource", "gold_value_per_unit"],
+    ...RESOURCE_NAMES.map((resource: ResourceName) => [
+      resource,
+      exchangeRates.goldPerUnit[resource],
+    ]),
+  ];
+  return rows
     .map((row) => row.map(escapeCsv).join(","))
     .join("\r\n") + "\r\n";
 }
