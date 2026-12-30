@@ -13,6 +13,7 @@ import {
   zeroResources,
 } from "./model";
 import { createInitialState, parseVillageCsv, serializeSimulation } from "./csv";
+import { ExchangeRates } from "./trade";
 
 const STORAGE_KEY = "village-economy-state-v1";
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -25,22 +26,66 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function loadState(): { state: SimulationState; warning: string } {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function restoreExchangeRates(value: unknown): ExchangeRates {
+  if (!isRecord(value)) {
+    throw new Error("Saved exchange rates have an invalid structure.");
+  }
+
+  const goldPerUnit = zeroResources();
+  for (const resource of RESOURCE_NAMES) {
+    const amount = value[resource];
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
+      throw new Error(`Saved gold value for ${resource} must be positive and finite.`);
+    }
+    goldPerUnit[resource] = amount;
+  }
+  return new ExchangeRates(goldPerUnit);
+}
+
+function loadState(): {
+  state: SimulationState;
+  exchangeRates: ExchangeRates;
+  warning: string;
+} {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved !== null) {
-      return { state: restoreSimulation(JSON.parse(saved)), warning: "" };
+      const parsed: unknown = JSON.parse(saved);
+      if (isRecord(parsed) && "simulation" in parsed) {
+        return {
+          state: restoreSimulation(parsed.simulation),
+          exchangeRates:
+            parsed.exchangeRates === undefined
+              ? new ExchangeRates()
+              : restoreExchangeRates(parsed.exchangeRates),
+          warning: "",
+        };
+      }
+      return {
+        state: restoreSimulation(parsed),
+        exchangeRates: new ExchangeRates(),
+        warning: "",
+      };
     }
   } catch (error) {
     return {
       state: createInitialState(defaultCsv),
+      exchangeRates: new ExchangeRates(),
       warning: `Could not restore saved browser data: ${errorMessage(error)}. Loaded the sample instead.`,
     };
   }
-  return { state: createInitialState(defaultCsv), warning: "" };
+  return {
+    state: createInitialState(defaultCsv),
+    exchangeRates: new ExchangeRates(),
+    warning: "",
+  };
 }
 
-let { state, warning } = loadState();
+let { state, exchangeRates, warning } = loadState();
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
@@ -168,6 +213,44 @@ function renderHistory(): string {
     .join("");
 }
 
+function renderExchangeRates(): string {
+  return RESOURCE_NAMES.map(
+    (fromResource) => `
+      <tr>
+        <th scope="row">${escapeHtml(fromResource.replace("_", " "))}</th>
+        ${RESOURCE_NAMES.map((toResource) => {
+          const rate = exchangeRates.exchangeRate(fromResource, toResource);
+          const formattedRate = new Intl.NumberFormat(undefined, {
+            maximumFractionDigits: 4,
+          }).format(rate);
+          return `<td${fromResource === toResource ? ' class="same-resource"' : ""}>${formattedRate}</td>`;
+        }).join("")}
+      </tr>`,
+  ).join("");
+}
+
+function renderTradeValues(): string {
+  return RESOURCE_NAMES.map(
+    (resource) => `
+      <tr>
+        <th scope="row">
+          <label for="trade-value-${resource}">${escapeHtml(resource.replace("_", " "))}</label>
+        </th>
+        <td>
+          <input
+            id="trade-value-${resource}"
+            data-trade-resource="${resource}"
+            type="number"
+            min="0"
+            step="any"
+            value="${exchangeRates.goldPerUnit[resource]}"
+            required
+          />
+        </td>
+      </tr>`,
+  ).join("");
+}
+
 function render(message = warning, messageType = "info"): void {
   warning = "";
   root.innerHTML = `
@@ -240,6 +323,45 @@ function render(message = warning, messageType = "info"): void {
         </table>
       </div>
     </section>
+
+    <section class="panel">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Trade</p>
+          <h2>Resource conversion rates</h2>
+        </div>
+        <p class="muted">Set each resource's value in gold; pairwise rates are derived from those values.</p>
+      </div>
+      <form id="trade-rates-form">
+        <div class="table-scroll">
+          <table class="trade-values-table">
+            <thead><tr><th scope="col">Resource</th><th scope="col">Gold value per unit</th></tr></thead>
+            <tbody>${renderTradeValues()}</tbody>
+          </table>
+        </div>
+        <div class="form-footer">
+          <span class="muted">Values must be positive. Conversion rates update when applied.</span>
+          <button type="submit">Apply trade rates</button>
+        </div>
+      </form>
+      <h3 class="matrix-heading">Pairwise conversions</h3>
+      <p class="muted matrix-description">Each cell shows units of the column resource per 1 unit of the row resource.</p>
+      <div class="table-scroll">
+        <table class="exchange-table">
+          <thead>
+            <tr>
+              <th scope="col">From \\ To</th>
+              ${RESOURCE_NAMES.map(
+                (resource) =>
+                  `<th scope="col">${escapeHtml(resource.replace("_", " "))}</th>`,
+              ).join("")}
+            </tr>
+          </thead>
+          <tbody>${renderExchangeRates()}</tbody>
+        </table>
+      </div>
+    </section>
+
     <footer>Simulation data is saved in this browser. Export CSV to keep a portable copy.</footer>
   `;
 
@@ -255,7 +377,13 @@ function showStatus(message: string, type = "info"): void {
 }
 
 function saveState(): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  localStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify({
+      simulation: state,
+      exchangeRates: exchangeRates.goldPerUnit,
+    }),
+  );
 }
 
 function saveAndReport(successMessage: string): void {
@@ -399,6 +527,36 @@ function bindEvents(): void {
     }
   });
 
+  const tradeForm = document.querySelector<HTMLFormElement>("#trade-rates-form");
+  tradeForm?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    try {
+      const goldPerUnit = zeroResources();
+      const inputs = tradeForm.querySelectorAll<HTMLInputElement>(
+        "input[data-trade-resource]",
+      );
+      if (inputs.length !== RESOURCE_NAMES.length) {
+        throw new Error("Trade value form is missing a resource.");
+      }
+      for (const input of inputs) {
+        const resource = input.dataset.tradeResource;
+        if (!resource || !isResourceName(resource) || !input.value.trim()) {
+          throw new Error("Every resource needs a valid gold value.");
+        }
+        const amount = Number(input.value);
+        if (!Number.isFinite(amount) || amount <= 0) {
+          throw new Error(`Gold value for ${resource} must be positive and finite.`);
+        }
+        goldPerUnit[resource] = amount;
+      }
+      exchangeRates = new ExchangeRates(goldPerUnit);
+      render("Trade rates updated.", "success");
+      saveAndReport("Trade rates updated.");
+    } catch (error) {
+      showStatus(errorMessage(error), "error");
+    }
+  });
+
   document.querySelector<HTMLInputElement>("#csv-file")?.addEventListener(
     "change",
     async (event) => {
@@ -430,6 +588,7 @@ function bindEvents(): void {
     }
     try {
       state = createInitialState(defaultCsv);
+      exchangeRates = new ExchangeRates();
       render("Reset to the sample villages.", "success");
       saveAndReport("Reset to the sample villages.");
     } catch (error) {

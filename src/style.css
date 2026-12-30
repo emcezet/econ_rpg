@@ -225,7 +225,8 @@ tbody tr:last-child td {
   color: #245b49;
 }
 
-.rates-table input {
+.rates-table input,
+.trade-values-table input {
   width: 6.5rem;
   min-height: 36px;
   padding: 0.4rem 0.5rem;
@@ -234,6 +235,14 @@ tbody tr:last-child td {
   color: #1b2b27;
   font: inherit;
   text-align: right;
+}
+
+.trade-values-table {
+  max-width: 34rem;
+}
+
+.trade-values-table input {
+  width: 10rem;
 }
 
 .rates-table td {
@@ -266,6 +275,24 @@ tbody tr:last-child td {
 .history-scroll tbody tr.tick-start td,
 .history-scroll tbody tr.tick-start th {
   border-top: 2px solid #dfe7e1;
+}
+
+.exchange-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.exchange-table td.same-resource {
+  background: #f4f7f4;
+  font-weight: 750;
+}
+
+.matrix-heading {
+  margin: 1.25rem 0 0.35rem;
+  font-size: 1rem;
+}
+
+.matrix-description {
+  margin-bottom: 0.75rem;
 }
 
 .sr-only {
